@@ -1,16 +1,15 @@
 import os
-import threading
 import time
-
+import threading
 import requests
 from flask import Flask
 
 from .config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 
 
-# ---------------------------------------------------------
-# Render web server
-# ---------------------------------------------------------
+# ============================================================
+# Flask web server - required by Render
+# ============================================================
 
 app = Flask(__name__)
 
@@ -25,45 +24,37 @@ def start_web_server():
     app.run(host="0.0.0.0", port=port)
 
 
-# ---------------------------------------------------------
+# ============================================================
 # Telegram settings
-# ---------------------------------------------------------
+# ============================================================
 
 TELEGRAM_MAX_LEN = 4000
 
 
-# ---------------------------------------------------------
-# Check Telegram configuration
-# ---------------------------------------------------------
-
 def _check():
-    if (
-        not TELEGRAM_BOT_TOKEN
-        or TELEGRAM_BOT_TOKEN == "YOUR_BOT_TOKEN"
-    ):
+    if not TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN == "YOUR_BOT_TOKEN":
         raise RuntimeError(
-            "Set TELEGRAM_BOT_TOKEN in .env or GitHub Secrets."
+            "Set TELEGRAM_BOT_TOKEN in environment variables."
         )
 
-    if (
-        not TELEGRAM_CHAT_ID
-        or TELEGRAM_CHAT_ID == "YOUR_CHAT_ID"
-    ):
+    if not TELEGRAM_CHAT_ID or TELEGRAM_CHAT_ID == "YOUR_CHAT_ID":
         raise RuntimeError(
-            "Set TELEGRAM_CHAT_ID in .env or GitHub Secrets."
+            "Set TELEGRAM_CHAT_ID in environment variables."
         )
 
 
-# ---------------------------------------------------------
-# Split long Telegram messages
-# ---------------------------------------------------------
+# ============================================================
+# Telegram helpers
+# ============================================================
+
+def _telegram_url(method):
+    return (
+        f"https://api.telegram.org/"
+        f"bot{TELEGRAM_BOT_TOKEN}/{method}"
+    )
+
 
 def _chunk(text, limit=TELEGRAM_MAX_LEN):
-    """
-    Split text into chunks small enough for Telegram.
-    Prefer splitting on line boundaries.
-    """
-
     if len(text) <= limit:
         return [text]
 
@@ -75,18 +66,15 @@ def _chunk(text, limit=TELEGRAM_MAX_LEN):
         candidate = f"{current}\n{line}" if current else line
 
         if len(candidate) > limit:
-
             if current:
                 chunks.append(current)
 
             if len(line) > limit:
                 for i in range(0, len(line), limit):
                     chunks.append(line[i:i + limit])
-
                 current = ""
             else:
                 current = line
-
         else:
             current = candidate
 
@@ -96,39 +84,34 @@ def _chunk(text, limit=TELEGRAM_MAX_LEN):
     return chunks
 
 
-# ---------------------------------------------------------
-# Send Telegram message
-# ---------------------------------------------------------
-
 def send_message(text, chat_id=None):
     _check()
 
     target = chat_id or TELEGRAM_CHAT_ID
 
-    url = (
-        f"https://api.telegram.org/"
-        f"bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    )
+    parts = _chunk(str(text))
 
     results = []
 
-    parts = _chunk(text)
-
     for i, part in enumerate(parts):
+        label = ""
 
-        label = (
-            f"({i + 1}/{len(parts)})\n"
-            if len(parts) > 1
-            else ""
-        )
+        if len(parts) > 1:
+            label = f"({i + 1}/{len(parts)})\n"
 
         response = requests.post(
-            url,
+            _telegram_url("sendMessage"),
             json={
                 "chat_id": target,
-                "text": label + part,
+                "text": label + part
             },
-            timeout=60,
+            timeout=60
+        )
+
+        print(
+            "Telegram sendMessage:",
+            response.status_code,
+            response.text[:500]
         )
 
         response.raise_for_status()
@@ -138,72 +121,100 @@ def send_message(text, chat_id=None):
     return results
 
 
-# ---------------------------------------------------------
-# Get Telegram updates
-# ---------------------------------------------------------
+# ============================================================
+# Telegram polling
+# ============================================================
+
+def _delete_webhook():
+    """
+    Remove any Telegram webhook so getUpdates polling works.
+    """
+
+    _check()
+
+    try:
+        response = requests.get(
+            _telegram_url("deleteWebhook"),
+            params={"drop_pending_updates": False},
+            timeout=30
+        )
+
+        print("deleteWebhook:", response.status_code, response.text)
+
+    except Exception as exc:
+        print("deleteWebhook error:", exc)
+
 
 def _get_updates(offset=None):
     _check()
 
-    url = (
-        f"https://api.telegram.org/"
-        f"bot{TELEGRAM_BOT_TOKEN}/getUpdates"
-    )
-
     params = {
-        "timeout": 25
+        "timeout": 25,
+        "allowed_updates": ["message"]
     }
 
     if offset is not None:
         params["offset"] = offset
 
     response = requests.get(
-        url,
+        _telegram_url("getUpdates"),
         params=params,
-        timeout=35,
+        timeout=35
     )
 
     response.raise_for_status()
 
-    return response.json().get("result", [])
+    data = response.json()
+
+    if not data.get("ok"):
+        print("Telegram getUpdates error:", data)
+
+    return data.get("result", [])
 
 
-# ---------------------------------------------------------
-# Generate market report
-# ---------------------------------------------------------
+# ============================================================
+# Report generation
+# ============================================================
 
 def _make_report(mode):
     from .market_data import load_prices
     from .features import add_features
     from .predict import build_report, ensure_models
 
-    # Only refresh/download data when the cached data is stale.
+    print(f"Creating {mode} report...")
+
     df = add_features(
         load_prices(refresh=None)
     )
 
     ensure_models(df)
 
-    return build_report(df, mode)
+    report = build_report(df, mode)
+
+    print(f"{mode} report created.")
+
+    return report
 
 
-# ---------------------------------------------------------
-# Check authorized Telegram chat
-# ---------------------------------------------------------
+# ============================================================
+# Authorization
+# ============================================================
 
 def _authorized(chat_id):
     return str(chat_id) == str(TELEGRAM_CHAT_ID)
 
 
-# ---------------------------------------------------------
-# Run Telegram bot
-# ---------------------------------------------------------
+# ============================================================
+# Telegram bot
+# ============================================================
 
 def run_bot():
     """
     Long-running Telegram polling bot.
 
     Commands:
+        /start
+        /help
         /report
         /today
         /tomorrow
@@ -211,47 +222,55 @@ def run_bot():
 
     _check()
 
+    print("======================================")
+    print("Telegram command bot starting...")
+    print("Configured CHAT ID:", TELEGRAM_CHAT_ID)
+    print("======================================")
+
+    # Very important:
+    # Remove webhook so getUpdates polling can work.
+    _delete_webhook()
+
     offset = None
 
     print("Telegram command bot running")
 
     while True:
-
         try:
-
             updates = _get_updates(offset)
 
             for update in updates:
 
-                offset = update["update_id"] + 1
+                update_id = update.get("update_id")
+
+                if update_id is not None:
+                    offset = update_id + 1
 
                 message = update.get("message") or {}
+
                 chat = message.get("chat") or {}
 
                 chat_id = chat.get("id")
 
+                text = (
+                    message.get("text") or ""
+                ).strip().lower()
+
+                print(
+                    f"Received Telegram message: "
+                    f"chat_id={chat_id}, text={text}"
+                )
+
                 if not chat_id:
                     continue
 
-                raw_text = message.get("text") or ""
-                raw_text = raw_text.strip()
-
-                if not raw_text:
-                    continue
-
-                text = raw_text.split()[0].lower()
-
-                # Only allow your configured Telegram chat.
+                # Only allow your configured chat.
                 if not _authorized(chat_id):
-
                     print(
-                        "Ignoring message from unauthorized "
-                        f"chat_id={chat_id}"
+                        f"Ignoring unauthorized chat: {chat_id}"
                     )
-
                     continue
 
-                # /start or /help
                 if text in ("/start", "/help"):
 
                     send_message(
@@ -259,70 +278,60 @@ def run_bot():
                         "/report - full current report\n"
                         "/today - today market\n"
                         "/tomorrow - tomorrow outlook",
-                        chat_id,
+                        chat_id
                     )
 
-                # /report
                 elif text == "/report":
 
-                    print("Generating full report...")
-
-                    report = _make_report("full")
-
                     send_message(
-                        report,
-                        chat_id,
+                        _make_report("full"),
+                        chat_id
                     )
 
-                # /today
                 elif text == "/today":
 
-                    print("Generating today's report...")
-
-                    report = _make_report("today")
-
                     send_message(
-                        report,
-                        chat_id,
+                        _make_report("today"),
+                        chat_id
                     )
 
-                # /tomorrow
                 elif text == "/tomorrow":
 
-                    print("Generating tomorrow's report...")
-
-                    report = _make_report("tomorrow")
-
                     send_message(
-                        report,
-                        chat_id,
+                        _make_report("tomorrow"),
+                        chat_id
                     )
 
-                time.sleep(1)
+                else:
+
+                    send_message(
+                        "Unknown command.\n\n"
+                        "Use /today, /tomorrow, or /report.",
+                        chat_id
+                    )
+
+            time.sleep(1)
 
         except Exception as exc:
 
-            print(
-                f"Bot error: {type(exc).__name__}: {exc}"
-            )
+            print("BOT ERROR:", repr(exc))
 
             time.sleep(10)
 
 
-# ---------------------------------------------------------
-# Start everything
-# ---------------------------------------------------------
+# ============================================================
+# Start both Flask + Telegram bot
+# ============================================================
 
 if __name__ == "__main__":
 
-    # Start Flask in the background so Render detects
-    # the open PORT required for a Web Service.
-    web_thread = threading.Thread(
-        target=start_web_server,
-        daemon=True,
+    # Start Telegram bot in background thread.
+    bot_thread = threading.Thread(
+        target=run_bot,
+        daemon=True
     )
 
-    web_thread.start()
+    bot_thread.start()
 
-    # Start Telegram polling.
-    run_bot()
+    # Keep Flask running for Render.
+    start_web_server()
