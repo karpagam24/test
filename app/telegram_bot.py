@@ -279,27 +279,40 @@ def run_bot():
                         "/today - today market\n"
                         "/tomorrow - tomorrow outlook",
                         chat_id
+             
+                    )
+            elif text == "/today":
+                try:
+                    report = _make_report("today")
+                    send_message(report, chat_id)
+           except Exception as exc:
+                    print("TODAY ERROR:", repr(exc))
+                  send_message(
+                    f"Sorry, today's report failed:\n{exc}",
+                    chat_id
                     )
 
-                elif text == "/report":
+                    elif text == "/tomorrow":
+    try:
+        report = _make_report("tomorrow")
+        send_message(report, chat_id)
+    except Exception as exc:
+        print("TOMORROW ERROR:", repr(exc))
+        send_message(
+            f"Sorry, tomorrow's report failed:\n{exc}",
+            chat_id
+        )
 
-                    send_message(
-                        _make_report("full"),
-                        chat_id
-                    )
-
-                elif text == "/today":
-
-                    send_message(
-                        _make_report("today"),
-                        chat_id
-                    )
-
-                elif text == "/tomorrow":
-
-                    send_message(
-                        _make_report("tomorrow"),
-                        chat_id
+elif text == "/report":
+    try:
+        report = _make_report("full")
+        send_message(report, chat_id)
+    except Exception as exc:
+        print("REPORT ERROR:", repr(exc))
+        send_message(
+            f"Sorry, the report failed:\n{exc}",
+            chat_id
+        
                     )
 
                 else:
