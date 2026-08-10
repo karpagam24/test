@@ -55,6 +55,8 @@ def _telegram_url(method):
 
 
 def _chunk(text, limit=TELEGRAM_MAX_LEN):
+    text = str(text)
+
     if len(text) <= limit:
         return [text]
 
@@ -72,6 +74,7 @@ def _chunk(text, limit=TELEGRAM_MAX_LEN):
             if len(line) > limit:
                 for i in range(0, len(line), limit):
                     chunks.append(line[i:i + limit])
+
                 current = ""
             else:
                 current = line
@@ -89,7 +92,7 @@ def send_message(text, chat_id=None):
 
     target = chat_id or TELEGRAM_CHAT_ID
 
-    parts = _chunk(str(text))
+    parts = _chunk(text)
 
     results = []
 
@@ -135,14 +138,23 @@ def _delete_webhook():
     try:
         response = requests.get(
             _telegram_url("deleteWebhook"),
-            params={"drop_pending_updates": False},
+            params={
+                "drop_pending_updates": False
+            },
             timeout=30
         )
 
-        print("deleteWebhook:", response.status_code, response.text)
+        print(
+            "deleteWebhook:",
+            response.status_code,
+            response.text
+        )
 
     except Exception as exc:
-        print("deleteWebhook error:", exc)
+        print(
+            "deleteWebhook error:",
+            repr(exc)
+        )
 
 
 def _get_updates(offset=None):
@@ -167,7 +179,10 @@ def _get_updates(offset=None):
     data = response.json()
 
     if not data.get("ok"):
-        print("Telegram getUpdates error:", data)
+        print(
+            "Telegram getUpdates error:",
+            data
+        )
 
     return data.get("result", [])
 
@@ -227,7 +242,6 @@ def run_bot():
     print("Configured CHAT ID:", TELEGRAM_CHAT_ID)
     print("======================================")
 
-    # Very important:
     # Remove webhook so getUpdates polling can work.
     _delete_webhook()
 
@@ -271,6 +285,10 @@ def run_bot():
                     )
                     continue
 
+                # --------------------------------------------
+                # /start and /help
+                # --------------------------------------------
+
                 if text in ("/start", "/help"):
 
                     send_message(
@@ -279,41 +297,89 @@ def run_bot():
                         "/today - today market\n"
                         "/tomorrow - tomorrow outlook",
                         chat_id
-             
-                    )
-            elif text == "/today":
-                try:
-                    report = _make_report("today")
-                    send_message(report, chat_id)
-           except Exception as exc:
-                    print("TODAY ERROR:", repr(exc))
-                  send_message(
-                    f"Sorry, today's report failed:\n{exc}",
-                    chat_id
                     )
 
-                    elif text == "/tomorrow":
-    try:
-        report = _make_report("tomorrow")
-        send_message(report, chat_id)
-    except Exception as exc:
-        print("TOMORROW ERROR:", repr(exc))
-        send_message(
-            f"Sorry, tomorrow's report failed:\n{exc}",
-            chat_id
-        )
+                # --------------------------------------------
+                # /today
+                # --------------------------------------------
 
-elif text == "/report":
-    try:
-        report = _make_report("full")
-        send_message(report, chat_id)
-    except Exception as exc:
-        print("REPORT ERROR:", repr(exc))
-        send_message(
-            f"Sorry, the report failed:\n{exc}",
-            chat_id
-        
-                    )
+                elif text == "/today":
+
+                    try:
+                        report = _make_report("today")
+
+                        send_message(
+                            report,
+                            chat_id
+                        )
+
+                    except Exception as exc:
+
+                        print(
+                            "TODAY ERROR:",
+                            repr(exc)
+                        )
+
+                        send_message(
+                            f"Sorry, today's report failed:\n{exc}",
+                            chat_id
+                        )
+
+                # --------------------------------------------
+                # /tomorrow
+                # --------------------------------------------
+
+                elif text == "/tomorrow":
+
+                    try:
+                        report = _make_report("tomorrow")
+
+                        send_message(
+                            report,
+                            chat_id
+                        )
+
+                    except Exception as exc:
+
+                        print(
+                            "TOMORROW ERROR:",
+                            repr(exc)
+                        )
+
+                        send_message(
+                            f"Sorry, tomorrow's report failed:\n{exc}",
+                            chat_id
+                        )
+
+                # --------------------------------------------
+                # /report
+                # --------------------------------------------
+
+                elif text == "/report":
+
+                    try:
+                        report = _make_report("full")
+
+                        send_message(
+                            report,
+                            chat_id
+                        )
+
+                    except Exception as exc:
+
+                        print(
+                            "REPORT ERROR:",
+                            repr(exc)
+                        )
+
+                        send_message(
+                            f"Sorry, the report failed:\n{exc}",
+                            chat_id
+                        )
+
+                # --------------------------------------------
+                # Unknown command
+                # --------------------------------------------
 
                 else:
 
@@ -327,7 +393,10 @@ elif text == "/report":
 
         except Exception as exc:
 
-            print("BOT ERROR:", repr(exc))
+            print(
+                "BOT ERROR:",
+                repr(exc)
+            )
 
             time.sleep(10)
 
